@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>外星訊號解碼 SETI Decoder</title>
+<style>
+:root{--bg:#050a12;--panel:#0c1626;--panel2:#11203a;--ink:#e6f0ff;--mut:#8fa8c8;--acc:#4ade80;--acc2:#38bdf8;--warn:#fbbf24;--bad:#f87171;--line:#1e3355}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(1100px 650px at 50% -10%,#12305c,var(--bg));color:var(--ink);font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;line-height:1.55}
+header{padding:14px 16px 4px;text-align:center}
+h1{margin:0;font-size:1.55rem;letter-spacing:.04em}
+h1 .en{color:var(--acc);font-size:.92rem;display:block;letter-spacing:.35em}
+.sub{color:var(--mut);font-size:.88rem;margin:4px 0 0}
+main{max-width:1060px;margin:0 auto;padding:10px 12px 24px;display:grid;gap:12px}
+@media(min-width:880px){main{grid-template-columns:1.15fr 1fr}.col{display:grid;gap:12px;align-content:start}}
+.card{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:14px;padding:14px}
+.card h2{margin:0 0 10px;font-size:1.05rem;color:var(--acc)}
+button{font:inherit;cursor:pointer;border-radius:10px;border:1px solid var(--line);background:#16305c;color:var(--ink);padding:9px 14px}
+button:active{transform:translateY(1px)}
+button:disabled{opacity:.42;cursor:not-allowed}
+.levels{display:flex;gap:6px;flex-wrap:wrap}
+.levels button.on{background:var(--acc);color:#052e16;font-weight:700;border-color:var(--acc)}
+#wfCanvas{width:100%;height:auto;display:block;border-radius:10px;background:#02060d;border:1px solid var(--line);touch-action:manipulation}
+.axis{display:flex;justify-content:space-between;color:var(--mut);font-size:.74rem;margin-top:4px;font-variant-numeric:tabular-nums}
+label.ctl{display:block;margin:12px 0 2px;font-size:.92rem}
+label.ctl output{color:var(--acc2);font-weight:700;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc);height:34px}
+.meter{height:16px;border-radius:8px;background:#081120;border:1px solid var(--line);overflow:hidden;position:relative}
+.meter>i{display:block;height:100%;width:0;background:linear-gradient(90deg,#2563eb,#38bdf8,#4ade80,#fbbf24);transition:width .15s}
+.meter .th{position:absolute;top:0;bottom:0;width:2px;background:var(--warn)}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.row button{flex:1;min-width:120px}
+#lockBtn{background:linear-gradient(180deg,#86efac,#22c55e);color:#052e16;font-weight:800;border:none;font-size:1.05rem}
+.msg{min-height:1.5em;margin:10px 0 0;font-size:.94rem}
+.msg.ok{color:var(--acc)} .msg.bad{color:var(--bad)} .msg.warn{color:var(--warn)}
+.score{display:flex;gap:14px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+.score b{color:var(--acc2);font-size:1.15rem}
+.data{font-family:ui-monospace,Menlo,Consolas,monospace;background:#060d1a;border:1px solid var(--line);border-radius:10px;padding:10px 12px;word-break:break-all;font-size:.92rem;white-space:pre-wrap}
+.choices{display:grid;gap:8px;margin-top:10px}
+.choices button{text-align:left;font-family:ui-monospace,Menlo,Consolas,monospace}
+.choices button.sel{border-color:var(--acc);background:#14532d}
+#bitmapPreview{font-family:ui-monospace,Menlo,Consolas,monospace;line-height:1.15;letter-spacing:.18em;text-align:center;font-size:1rem;color:var(--acc);white-space:pre;overflow-x:auto}
+.empty{color:var(--mut);font-size:.9rem}
+ol.how{margin:6px 0;padding-left:1.3em;color:var(--mut);font-size:.92rem}
+footer{max-width:1060px;margin:0 auto;padding:0 16px 28px;color:var(--mut);font-size:.82rem}
+</style>
+</head>
+<body>
+<header>
+  <h1><span class="en">SETI DECODER</span>外星訊號解碼</h1>
+  <p class="sub">在瀑布頻譜的雜訊與地球干擾（RFI）中，找出那條緩緩漂移的窄頻訊號，鎖定它，再解開訊息。</p>
+</header>
+<main>
+  <div class="col">
+    <section class="card">
+      <div class="score">
+        <span>🏆 總分 <b id="totalScore">0</b></span>
+        <span>📡 關卡 <b id="levelLabel">1 / 5</b></span>
+        <span>⭐ 本關最佳 <b id="levelBest">—</b></span>
+      </div>
+      <div class="levels" id="levelRow" style="margin-top:10px" role="group" aria-label="選擇關卡"></div>
+      <p class="empty" id="levelDesc" style="margin:10px 0 0"></p>
+    </section>
+    <section class="card">
+      <h2>🌊 瀑布頻譜（Waterfall）</h2>
+      <canvas id="wfCanvas" width="640" height="400" aria-label="瀑布頻譜圖：橫軸頻率、縱軸時間"></canvas>
+      <div class="axis"><span id="freqLo">— MHz</span><span>← 頻率 →（縱軸：時間向下）</span><span id="freqHi">— MHz</span></div>
+      <label class="ctl">🎚️ 調諧頻率 <output id="freqOut">—</output></label>
+      <input type="range" id="freqSlider" min="0" max="127" step="0.1" value="64" aria-label="調諧頻率">
+      <label class="ctl">🌀 漂移校正（多普勒） <output id="driftOut">0.00 格/列</output></label>
+      <input type="range" id="driftSlider" min="-0.3" max="0.3" step="0.01" value="0" aria-label="漂移校正">
+      <div style="margin-top:10px">訊噪比 SNR <strong id="snrOut">0.0 dB</strong> <span class="empty">（黃線為鎖定門檻 3.5 dB）</span></div>
+      <div class="meter"><i id="snrFill"></i><span class="th" id="snrTh"></span></div>
+      <div class="row">
+        <button type="button" id="lockBtn">🔒 鎖定訊號</button>
+        <button type="button" id="hintBtn">💡 峰值提示（−100 分）</button>
+      </div>
+      <p class="msg" id="searchMsg" role="status"></p>
+    </section>
+  </div>
+  <div class="col">
+    <section class="card" id="decodeCard">
+      <h2>🧩 解碼</h2>
+      <div id="decodeBody"><p class="empty">先在左側找到並鎖定訊號，解碼題目才會出現。真正的 SETI 候選訊號必須是窄頻、會隨地球自轉緩緩漂移，且不像地球 RFI 那樣寬頻或固定不動。</p></div>
+    </section>
+    <section class="card">
+      <h2>📖 玩法</h2>
+      <ol class="how">
+        <li>拖動「調諧頻率」掃描頻譜，觀察 SNR；也可以點按頻譜圖直接跳到該頻率。</li>
+        <li>外星訊號會因相對運動產生頻率漂移（斜線）。調整「漂移校正」讓白線與訊號斜線重合，SNR 會明顯上升。</li>
+        <li>寬寬的亮帶、整列閃爍、完全不漂移的亮線多半是地球 RFI，鎖錯了不會成功。</li>
+        <li>SNR 超過 3.5 dB 後按「鎖定訊號」，再解開該關的編碼訊息。答錯可重試，但分數遞減。</li>
+      </ol>
+      <div class="row"><button type="button" id="resetBtn">重置進度</button></div>
+    </section>
+  </div>
+</main>
+<footer>
+  <p><strong>免責聲明：</strong>本網站為教育與娛樂用途的虛構解謎遊戲。所有「外星訊號」均由程式即時程序化生成，並非真實觀測資料；目前科學上尚無任何已確認的外星文明訊號。頻譜、漂移與解碼方式為簡化示意，氫線頻率 1420.40575 MHz 等數值僅供數量級與概念參考。</p>
+</footer>
+<script>
+(function(){
+"use strict";
+/* ================= constants ================= */
+var BINS=128, ROWS=64, BANDWIDTH_MHZ=2.4, LOCK_THRESHOLD_DB=3.5;
+var HYDROGEN_MHZ=1420.40575;
+var SAVE_KEY="seti-decoder-progress-v1";
+var PI_DIGITS="314159265358979323846264338327950288419716939937510";
+
+/* Arecibo-style bitmap: 13 wide x 17 tall = 221 bits */
+var BITMAP_ROWS=[
+".....#.......",
+"....###......",
+"...#.#.#.....",
+".....#.......",
+"....###......",
+"...#####.....",
+"..#.#.#.#....",
+"....###......",
+"....#.#......",
+"...#...#.....",
+"..#.....#....",
+".............",
+"..#######....",
+".#.......#...",
+"#..#...#..#..",
+".#.......#...",
+"..#######...."
+];
+var BITMAP_WIDTH=13;
+
+var LEVELS=[
+ {id:"prime",name:"質數脈衝",decodeType:"prime",seed:1101,centerMHz:1418.2,drift:0.06,amp:7,rfi:2,
+  desc:"第 1 關「質數脈衝」：訊號以脈衝次數編碼。質數是宇宙通用的語言——先找到那條窄頻斜線。"},
+ {id:"pi",name:"圓周率",decodeType:"pi",seed:2202,centerMHz:1419.7,drift:-0.09,amp:5.5,rfi:3,
+  desc:"第 2 關「圓周率」：脈衝次數似乎在唸一個所有文明都認識的常數。干擾變多了。"},
+ {id:"periodic",name:"週期脈衝",decodeType:"periodic",seed:3303,centerMHz:1421.1,drift:0.12,amp:4.5,rfi:3,
+  desc:"第 3 關「週期脈衝」：訊號像燈塔一樣規律閃爍。預測下一次脈衝的時刻。"},
+ {id:"bitmap",name:"二進位圖像",decodeType:"bitmap",seed:4404,centerMHz:1417.5,drift:-0.15,amp:3.8,rfi:4,
+  desc:"第 4 關「二進位圖像」：一串 0 與 1。長度是兩個質數的乘積——這正是阿雷西博訊息的巧思。"},
+ {id:"hydrogen",name:"氫線訊息",decodeType:"ascii",seed:5505,centerMHz:HYDROGEN_MHZ,drift:0.18,amp:3.2,rfi:5,
+  desc:"第 5 關「氫線訊息」：訊號就在氫線 1420.40575 MHz 附近——宇宙中最自然的頻道。漂移最快、干擾最強。"}
+];
+
+/* ================= seeded RNG / hashing ================= */
+function mulberry32(seed){
+  var a=seed>>>0;
+  return function(){
+    a=(a+0x6D2B79F5)>>>0;
+    var t=a;
+    t=Math.imul(t^(t>>>15),t|1);
+    t^=t+Math.imul(t^(t>>>7),t|61);
+    return ((t^(t>>>14))>>>0)/4294967296;
+  };
+}
+function hash01(n){var x=Math.sin(n*127.1+311.7)*43758.5453;return x-Math.floor(x);}
+function shuffled(arr,rng){
+  var a=arr.slice();
+  for(var i=a.length-1;i>0;i--){var j=Math.floor(rng()*(i+1));var t=a[i];a[i]=a[j];a[j]=t;}
+  return a;
+}
+
+/* ================= spectrum generation ================= */
+function wrapBin(x){return ((x%BINS)+BINS)%BINS;}
+function circDist(a,b){var d=Math.abs(a-b)%BINS;return Math.min(d,BINS-d);}
+function signalBin0For(seed){
+  var rng=mulberry32(seed^0x51AB);
+  return 28+Math.floor(rng()*72); /* 28..99, drift over ROWS stays in band */
+}
+function generateRow(seed,params,row){
+  var rng=mulberry32((seed^Math.imul(row+1,0x9E3779B1))>>>0);
+  var vals=new Array(BINS),i;
+  for(i=0;i<BINS;i++)vals[i]=-Math.log(1-rng()*0.999999); /* exponential noise, mean ~1 */
+  /* broadband RFI burst: whole row flashes */
+  if(hash01(seed*101+row*13)<0.045)for(i=0;i<BINS;i++)vals[i]+=1.8;
+  /* wideband RFI sources drifting the "wrong" way */
+  for(var s=0;s<params.rfi;s++){
+    var base=hash01(seed*31+s*7+1)*BINS;
+    var drift=(hash01(seed*31+s*7+2)-0.5)*0.5;
+    var amp=0.9+hash01(seed*31+s*7+3)*0.7;
+    var sigma=7+hash01(seed*31+s*7+4)*6;
+    var c=wrapBin(base+drift*row);
+    for(i=0;i<BINS;i++){var d=circDist(i,c);vals[i]+=amp*Math.exp(-(d*d)/(2*sigma*sigma));}
+  }
+  /* terrestrial carrier: bright, narrow, but NEVER drifts (classic RFI) */
+  var carrier=hash01(seed*77+5)*BINS;
+  if(hash01(seed*55+row*3+7)<0.5){
+    for(i=0;i<BINS;i++){var dc=circDist(i,carrier);vals[i]+=1.6*Math.exp(-(dc*dc)/(2*0.6*0.6));}
+  }
+  /* the real narrowband signal, drifting slowly */
+  var center=wrapBin(params.signalBin0+params.drift*row);
+  for(i=0;i<BINS;i++){var ds=circDist(i,center);vals[i]+=params.amp*Math.exp(-(ds*ds)/(2*0.8*0.8));}
+  return vals;
+}
+function generateWaterfall(seed,params){
+  var data=[],sum=0;
+  for(var r=0;r<ROWS;r++){
+    var row=generateRow(seed,params,r);
+    data.push(row);
+    for(var i=0;i<BINS;i++)sum+=row[i];
+  }
+  return {data:data,bins:BINS,rows:ROWS,signalBin0:params.signalBin0,drift:params.drift,
+          noiseLevel:sum/(ROWS*BINS)};
+}
+/* mean power along a (startBin, driftPerRow) track through the waterfall */
+function stackTrack(wf,startBin,driftPerRow){
+  var sum=0;
+  for(var r=0;r<wf.rows;r++){
+    var b=Math.round(startBin+driftPerRow*r);
+    b=Math.max(0,Math.min(wf.bins-1,b));
+    sum+=wf.data[r][b];
+  }
+  return sum/wf.rows;
+}
+function snrDb(wf,startBin,driftPerRow){
+  var track=stackTrack(wf,startBin,driftPerRow);
+  return 10*Math.log10(track/wf.noiseLevel);
+}
+function binToMHz(level,bin){
+  return level.centerMHz+(bin-(BINS-1)/2)*(BANDWIDTH_MHZ/BINS);
+}
+function mhzToBin(level,mhz){
+  return (mhz-level.centerMHz)/(BANDWIDTH_MHZ/BINS)+(BINS-1)/2;
+}
+
+/* ================= decode puzzle generators ================= */
+function isPrime(n){
+  if(n<2)return false;
+  for(var i=2;i*i<=n;i++)if(n%i===0)return false;
+  return true;
+}
+function primesUpTo(n){var out=[];for(var i=2;i<=n;i++)if(isPrime(i))out.push(i);return out;}
+function nextPrime(n){var x=n+1;while(!isPrime(x))x++;return x;}
+function piDigitString(start,count){return PI_DIGITS.slice(start,start+count);}
+function factorPairs(n){
+  var out=[];
+  for(var i=1;i*i<=n;i++)if(n%i===0)out.push([i,n/i]);
+  return out;
+}
+function encodeBitmap(rows){
+  return rows.map(function(r){return r.split("").map(function(c){return c==="#"?"1":"0";}).join("");}).join("");
+}
+function decodeBitmap(bits,width){
+  var rows=[];
+  for(var i=0;i<bits.length;i+=width){
+    rows.push(bits.slice(i,i+width).split("").map(function(c){return c==="1"?"█":"·";}).join(""));
+  }
+  return rows;
+}
+function asciiToBits(text){
+  return text.split("").map(function(ch){
+    var b=ch.charCodeAt(0).toString(2);
+    while(b.length<8)b="0"+b;
+    return b;
+  }).join("");
+}
+function bitsToAscii(bits){
+  var out="";
+  for(var i=0;i+8<=bits.length;i+=8)out+=String.fromCharCode(parseInt(bits.slice(i,i+8),2));
+  return out;
+}
+function pulseTimes(start,period,count){
+  var out=[];
+  for(var i=0;i<count;i++)out.push(Math.round((start+i*period)*10)/10);
+  return out;
+}
+function nextPulseTime(start,period,count){
+  return Math.round((start+count*period)*10)/10;
+}
+
+function makePuzzle(level){
+  var rng=mulberry32(level.seed^0xD3C0);
+  var p={type:level.decodeType};
+  if(level.decodeType==="prime"){
+    p.shown=[2,3,5,7,11,13];
+    p.answer=String(nextPrime(13));
+    p.prompt="訊號的脈衝次數依序是 "+p.shown.join("、")+"……下一個數字是？";
+    p.data=p.shown.map(function(n){return "●".repeat(n);}).join("\n");
+    p.choices=shuffled(["15",p.answer,"19","21"],rng);
+  }else if(level.decodeType==="pi"){
+    p.shown=piDigitString(0,8).split("");
+    p.answer=piDigitString(8,4);
+    p.prompt="脈衝次數依序是 "+p.shown.join("、")+"……（小數點在第一個數字之後）接下來的四個數字是？";
+    p.data="3 . 1 4 1 5 9 2 6 …";
+    p.choices=shuffled([p.answer,"3589","8979","2653"],rng);
+  }else if(level.decodeType==="periodic"){
+    p.start=2.0;p.period=7.3;
+    p.shown=pulseTimes(p.start,p.period,5);
+    p.answer=nextPulseTime(p.start,p.period,5).toFixed(1);
+    p.prompt="脈衝在下列時刻（秒）抵達："+p.shown.map(function(t){return t.toFixed(1);}).join("、")+"。下一次脈衝會在何時？";
+    p.data=p.shown.map(function(t){return "t = "+t.toFixed(1)+" s  ⚡";}).join("\n");
+    p.choices=shuffled(["36.6",p.answer,"40.4","45.8"],rng);
+  }else if(level.decodeType==="bitmap"){
+    p.bits=encodeBitmap(BITMAP_ROWS);
+    p.answer=String(BITMAP_WIDTH);
+    p.prompt="收到 "+p.bits.length+" 個位元。"+p.bits.length+" = 13 × 17（兩個質數的乘積）——若把它排成矩形圖像，寬度應該是多少？選寬度可即時預覽，確認後送出。";
+    p.data=p.bits;
+    p.choices=shuffled(["11",p.answer,"17","19"],rng);
+  }else{ /* ascii */
+    p.message="HELLO EARTH";
+    p.bits=asciiToBits(p.message);
+    p.answer=p.message;
+    p.prompt="訊號是 "+p.bits.length+" 個位元，可分成 "+(p.bits.length/8)+" 組 8 位元。每一組若代表一個 ASCII 字元，訊息是？";
+    p.data=p.bits.replace(/(.{8})/g,"$1 ").trim();
+    p.choices=shuffled([p.answer,"HELLO MARS","WE ARE HERE","SIGNAL LOST"],rng);
+  }
+  p.answerIndex=p.choices.indexOf(p.answer);
+  return p;
+}
+
+/* ================= scoring ================= */
+function lockScore(snr){
+  return Math.min(900,Math.round(400+60*Math.max(0,snr-LOCK_THRESHOLD_DB)));
+}
+function decodeScore(attempts){
+  if(attempts<=1)return 600;
+  if(attempts===2)return 400;
+  if(attempts===3)return 250;
+  return 100;
+}
+function starsFor(score){
+  if(score>=1200)return 3;
+  if(score>=900)return 2;
+  if(score>=500)return 1;
+  return 0;
+}
+
+/* ================= game state ================= */
+var progress={completed:{},totalScore:0};
+var game=null;
+function freshGame(levelIndex,seedOverride){
+  var level=LEVELS[levelIndex];
+  var seed=(seedOverride===undefined)?level.seed:seedOverride;
+  var params={signalBin0:signalBin0For(seed),drift:level.drift,amp:level.amp,rfi:level.rfi};
+  return {levelIndex:levelIndex,level:level,seed:seed,params:params,
+    waterfall:generateWaterfall(seed,params),puzzle:makePuzzle(level),
+    phase:"search",tunedBin:64,tunedDrift:0,lockedSnr:null,
+    attempts:0,selectedChoice:null,hintUsed:false,score:0,topRow:0};
+}
+function currentSnr(){return snrDb(game.waterfall,game.tunedBin,game.tunedDrift);}
+function tune(bin,drift){
+  game.tunedBin=Math.max(0,Math.min(BINS-1,bin));
+  game.tunedDrift=Math.max(-0.3,Math.min(0.3,drift));
+  renderSearch();
+  return currentSnr();
+}
+function tryLock(){
+  if(game.phase!=="search")return {ok:false,reason:"已鎖定",snr:game.lockedSnr};
+  var snr=currentSnr();
+  if(snr<LOCK_THRESHOLD_DB){
+    setMsg("searchMsg","❌ SNR "+snr.toFixed(1)+" dB 未達門檻——這多半是雜訊或地球 RFI。再掃描看看，記得校正漂移。","bad");
+    return {ok:false,reason:"SNR 不足",snr:snr};
+  }
+  game.phase="decode";game.lockedSnr=snr;
+  game.score+=lockScore(snr);
+  setMsg("searchMsg","✅ 鎖定成功！SNR "+snr.toFixed(1)+" dB，頻率約 "+binToMHz(game.level,game.tunedBin).toFixed(4)+" MHz。開始解碼吧。","ok");
+  renderAll();
+  return {ok:true,snr:snr,score:lockScore(snr)};
+}
+function useHint(){
+  if(game.hintUsed)return {ok:false,reason:"已使用提示"};
+  game.hintUsed=true;
+  var approx=Math.round(game.params.signalBin0/5)*5;
+  setMsg("searchMsg","💡 峰值大約在第 "+approx+" 格附近（約 "+binToMHz(game.level,approx).toFixed(3)+" MHz），漂移方向為"+(game.params.drift>0?"向右 ↗":"向左 ↖")+"。","warn");
+  return {ok:true,approxBin:approx,driftSign:Math.sign(game.params.drift)};
+}
+function selectChoice(i){game.selectedChoice=i;renderDecode();}
+function submitAnswer(index){
+  if(game.phase==="search")return {ok:false,reason:"尚未鎖定訊號"};
+  if(game.phase==="done")return {ok:false,reason:"本關已完成"};
+  var i=(index===undefined)?game.selectedChoice:index;
+  if(i===null||i===undefined)return {ok:false,reason:"尚未選擇答案"};
+  game.attempts++;
+  if(i!==game.puzzle.answerIndex){
+    setMsg("decodeMsg","❌ 不對喔（第 "+game.attempts+" 次嘗試）。再想想——分數會隨嘗試次數遞減。","bad");
+    return {ok:false,reason:"答錯",attempts:game.attempts};
+  }
+  var ds=decodeScore(game.attempts);
+  var hintPenalty=game.hintUsed?100:0;
+  game.score=Math.max(0,game.score+ds-hintPenalty);
+  game.phase="done";
+  var prev=progress.completed[game.level.id];
+  if(!prev||game.score>prev.score){
+    progress.completed[game.level.id]={score:game.score,stars:starsFor(game.score)};
+  }
+  progress.totalScore=Object.keys(progress.completed).reduce(function(a,k){return a+progress.completed[k].score;},0);
+  saveProgress();
+  renderAll();
+  return {ok:true,score:game.score,decodeScore:ds,hintPenalty:hintPenalty,stars:starsFor(game.score)};
+}
+function maxUnlocked(){
+  var n=0;
+  while(n<LEVELS.length&&progress.completed[LEVELS[n].id])n++;
+  return Math.min(n,LEVELS.length-1);
+}
+function startLevel(i,seedOverride){
+  i=Math.max(0,Math.min(LEVELS.length-1,i));
+  game=freshGame(i,seedOverride);
+  renderAll();
+  return game;
+}
+
+/* ================= persistence ================= */
+function saveProgress(){
+  try{localStorage.setItem(SAVE_KEY,JSON.stringify(progress));return true;}catch(e){return false;}
+}
+function loadProgress(){
+  try{
+    var raw=localStorage.getItem(SAVE_KEY);
+    if(!raw)return progress;
+    var data=JSON.parse(raw);
+    if(data&&typeof data==="object"){
+      progress={completed:(data.completed&&typeof data.completed==="object")?data.completed:{},
+                totalScore:isFinite(data.totalScore)?data.totalScore:0};
+    }
+  }catch(e){}
+  return progress;
+}
+function resetProgress(){
+  progress={completed:{},totalScore:0};
+  try{localStorage.removeItem(SAVE_KEY);}catch(e){}
+  startLevel(0);
+}
+
+/* ================= canvas ================= */
+var canvas=null,ctx=null;
+try{
+  canvas=document.getElementById("wfCanvas");
+  ctx=canvas&&canvas.getContext?canvas.getContext("2d"):null;
+}catch(e){ctx=null;}
+function colorFor(v){
+  var t=Math.max(0,Math.min(1,v/8));
+  var stops=[[4,10,30],[20,60,160],[56,189,248],[74,222,128],[251,191,36],[248,113,113]];
+  var x=t*(stops.length-1),i=Math.min(stops.length-2,Math.floor(x)),f=x-i;
+  var c=stops[i].map(function(a,j){return Math.round(a+(stops[i+1][j]-a)*f);});
+  return "rgb("+c[0]+","+c[1]+","+c[2]+")";
+}
+var displayRows=[];
+function refillDisplay(){
+  displayRows=[];
+  for(var r=0;r<ROWS;r++)displayRows.push(generateRow(game.seed,game.params,game.topRow+r));
+}
+function drawWaterfall(){
+  if(!ctx||!canvas||!game)return;
+  var W=canvas.width,H=canvas.height,cw=W/BINS,ch=H/ROWS;
+  for(var r=0;r<ROWS;r++){
+    var row=displayRows[r]; if(!row)continue;
+    for(var i=0;i<BINS;i++){
+      ctx.fillStyle=colorFor(row[i]);
+      ctx.fillRect(i*cw,r*ch,cw+1,ch+1);
+    }
+  }
+  /* player's tuned track */
+  ctx.strokeStyle="rgba(255,255,255,.9)";ctx.lineWidth=2;ctx.beginPath();
+  for(var y=0;y<ROWS;y++){
+    var b=game.tunedBin+game.tunedDrift*(game.topRow+y);
+    var px=(b+0.5)*cw,py=(y+0.5)*ch;
+    if(y===0)ctx.moveTo(px,py);else ctx.lineTo(px,py);
+  }
+  ctx.stroke();ctx.lineWidth=1;
+}
+
+/* ================= UI ================= */
+function $(id){return document.getElementById(id);}
+function setMsg(id,text,cls){
+  var el=$(id); if(!el)return;
+  el.textContent=text; el.className="msg "+(cls||"");
+}
+function renderLevels(){
+  var row=$("levelRow"); row.innerHTML="";
+  var unlocked=maxUnlocked();
+  LEVELS.forEach(function(lv,i){
+    var btn=document.createElement("button");
+    btn.type="button";btn.id="lv-"+lv.id;
+    var done=progress.completed[lv.id];
+    btn.textContent=(i+1)+". "+lv.name+(done?" "+"★".repeat(done.stars):"");
+    btn.className=(game&&game.levelIndex===i)?"on":"";
+    btn.disabled=i>unlocked;
+    btn.addEventListener("click",function(){startLevel(i);});
+    row.appendChild(btn);
+  });
+  $("totalScore").textContent=progress.totalScore;
+  $("levelLabel").textContent=(game.levelIndex+1)+" / "+LEVELS.length;
+  var best=progress.completed[game.level.id];
+  $("levelBest").textContent=best?(best.score+" 分 "+"★".repeat(best.stars)):"—";
+  $("levelDesc").textContent=game.level.desc;
+  $("freqLo").textContent=binToMHz(game.level,0).toFixed(3)+" MHz";
+  $("freqHi").textContent=binToMHz(game.level,BINS-1).toFixed(3)+" MHz";
+}
+function renderSearch(){
+  if(!game)return;
+  var snr=currentSnr();
+  $("freqOut").textContent=binToMHz(game.level,game.tunedBin).toFixed(4)+" MHz（第 "+game.tunedBin.toFixed(1)+" 格）";
+  $("driftOut").textContent=(game.tunedDrift>=0?"+":"")+game.tunedDrift.toFixed(2)+" 格/列";
+  $("snrOut").textContent=snr.toFixed(1)+" dB";
+  $("snrFill").style.width=Math.max(0,Math.min(100,(snr+2)/14*100))+"%";
+  $("snrTh").style.left=((LOCK_THRESHOLD_DB+2)/14*100)+"%";
+  $("lockBtn").disabled=game.phase!=="search";
+  $("hintBtn").disabled=game.hintUsed||game.phase!=="search";
+  drawWaterfall();
+}
+function renderDecode(){
+  var body=$("decodeBody"); if(!body||!game)return;
+  if(game.phase==="search"){
+    body.innerHTML='<p class="empty">尚未鎖定訊號。SNR 超過 '+LOCK_THRESHOLD_DB+' dB 後按「鎖定訊號」，解碼題目就會出現。</p>';
+    return;
+  }
+  var p=game.puzzle;
+  var html='<p>'+p.prompt+'</p><div class="data" id="decodeData"></div>';
+  if(p.type==="bitmap")html+='<div id="bitmapPreview" style="margin-top:10px"></div>';
+  html+='<div class="choices" id="choiceList"></div>';
+  if(game.phase==="decode")html+='<div class="row"><button type="button" id="submitBtn">送出答案</button></div>';
+  html+='<p class="msg" id="decodeMsg" role="status"></p>';
+  if(game.phase==="done"){
+    var stars=starsFor(game.score);
+    html+='<p class="msg ok">🎉 解碼成功！本關得分 '+game.score+' 分 '+'★'.repeat(stars)+'☆'.repeat(3-stars)+
+      '（鎖定 SNR '+game.lockedSnr.toFixed(1)+' dB，嘗試 '+game.attempts+' 次'+(game.hintUsed?'，含提示 −100':'')+'）</p>';
+    if(game.levelIndex<LEVELS.length-1)
+      html+='<div class="row"><button type="button" id="nextBtn">下一關 →</button></div>';
+    else
+      html+='<p class="msg ok">🏆 全部五關完成！總分 '+progress.totalScore+'。訊息已送達——或許，某處真的有人在聽。</p>';
+  }
+  body.innerHTML=html;
+  $("decodeData").textContent=p.data;
+  var list=$("choiceList");
+  p.choices.forEach(function(choice,i){
+    var btn=document.createElement("button");
+    btn.type="button";btn.id="choice-"+i;
+    btn.textContent=choice+(p.type==="periodic"?" 秒":p.type==="bitmap"?" 格寬":"");
+    btn.className=game.selectedChoice===i?"sel":"";
+    btn.disabled=game.phase==="done";
+    btn.addEventListener("click",function(){selectChoice(i);});
+    list.appendChild(btn);
+  });
+  if(p.type==="bitmap"){
+    var w=game.selectedChoice===null?BITMAP_WIDTH:parseInt(p.choices[game.selectedChoice],10);
+    $("bitmapPreview").textContent=decodeBitmap(p.bits,w).join("\n");
+  }
+  var sb=$("submitBtn");
+  if(sb)sb.addEventListener("click",function(){
+    var r=submitAnswer();
+    if(!r.ok&&r.reason==="尚未選擇答案")setMsg("decodeMsg","請先選擇一個答案。","warn");
+  });
+  var nb=$("nextBtn");
+  if(nb)nb.addEventListener("click",function(){startLevel(game.levelIndex+1);});
+}
+function renderAll(){
+  refillDisplay();
+  renderLevels();renderSearch();renderDecode();
+  var fs=$("freqSlider"),ds=$("driftSlider");
+  if(fs)fs.value=game.tunedBin;
+  if(ds)ds.value=game.tunedDrift;
+}
+
+/* ================= boot ================= */
+loadProgress();
+game=freshGame(0);
+$("freqSlider").addEventListener("input",function(){tune(parseFloat(this.value),game.tunedDrift);});
+$("driftSlider").addEventListener("input",function(){tune(game.tunedBin,parseFloat(this.value));});
+$("lockBtn").addEventListener("click",function(){tryLock();});
+$("hintBtn").addEventListener("click",function(){useHint();renderSearch();});
+$("resetBtn").addEventListener("click",function(){
+  if(typeof confirm==="function"&&!confirm("確定要重置所有關卡進度嗎？"))return;
+  resetProgress();
+});
+if(canvas)canvas.addEventListener("click",function(ev){
+  var rect=canvas.getBoundingClientRect?canvas.getBoundingClientRect():null;
+  if(!rect||!rect.width)return;
+  var bin=(ev.clientX-rect.left)/rect.width*BINS;
+  tune(bin,game.tunedDrift);
+  $("freqSlider").value=game.tunedBin;
+});
+renderAll();
+setInterval(function(){
+  if(!ctx||!game)return;
+  game.topRow++;
+  displayRows.shift();
+  displayRows.push(generateRow(game.seed,game.params,game.topRow+ROWS-1));
+  drawWaterfall();
+},450);
+
+window.__app={
+  BINS:BINS,ROWS:ROWS,BANDWIDTH_MHZ:BANDWIDTH_MHZ,LOCK_THRESHOLD_DB:LOCK_THRESHOLD_DB,
+  HYDROGEN_MHZ:HYDROGEN_MHZ,PI_DIGITS:PI_DIGITS,LEVELS:LEVELS,
+  BITMAP_ROWS:BITMAP_ROWS,BITMAP_WIDTH:BITMAP_WIDTH,
+  mulberry32:mulberry32,hash01:hash01,shuffled:shuffled,
+  signalBin0For:signalBin0For,generateRow:generateRow,generateWaterfall:generateWaterfall,
+  stackTrack:stackTrack,snrDb:snrDb,binToMHz:binToMHz,mhzToBin:mhzToBin,
+  isPrime:isPrime,primesUpTo:primesUpTo,nextPrime:nextPrime,piDigitString:piDigitString,
+  factorPairs:factorPairs,encodeBitmap:encodeBitmap,decodeBitmap:decodeBitmap,
+  asciiToBits:asciiToBits,bitsToAscii:bitsToAscii,pulseTimes:pulseTimes,nextPulseTime:nextPulseTime,
+  makePuzzle:makePuzzle,lockScore:lockScore,decodeScore:decodeScore,starsFor:starsFor,
+  getGame:function(){return game;},getProgress:function(){return progress;},
+  startLevel:startLevel,tune:tune,currentSnr:currentSnr,tryLock:tryLock,useHint:useHint,
+  selectChoice:selectChoice,submitAnswer:submitAnswer,maxUnlocked:maxUnlocked,
+  saveProgress:saveProgress,loadProgress:loadProgress,resetProgress:resetProgress,
+  colorFor:colorFor,drawWaterfall:drawWaterfall
+};
+})();
+</script>
+</body>
+</html>
